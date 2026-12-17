@@ -71,4 +71,5 @@ enum Pipeline {
     }
 }
 
-@MainActor final class Throttle { var last = Date.distantPast }
+// Only touched from the main actor.
+final class Throttle: @unchecked Sendable { var last = Date.distantPast }
