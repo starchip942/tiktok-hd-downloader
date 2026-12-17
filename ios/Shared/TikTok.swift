@@ -1,18 +1,32 @@
 import Foundation
 
-/// Uses the same Cloudflare helper as the website: it asks MusicallyDown for the
-/// HD file from before TikTok's compression, and reads photo posts from TikTok itself.
+/// TikTok: MusicallyDown's HD file (from before TikTok's compression), asked from the phone first,
+/// then through the same Cloudflare helper as the website, which also handles photo posts.
 enum TikTok {
     static let helper = URL(string: "https://asafa.metesahin10.workers.dev/")!
 
     static func extract(_ link: URL) async throws -> Extraction {
+        let headers = ["User-Agent": Net.desktopUA, "Referer": "https://www.tiktok.com/"]
+        // 1) MusicallyDown straight from the phone; 2) the helper (also does photo posts)
+        var phoneError: Error?
+        do {
+            let r = try await MusicallyDown.hdVideo(link)
+            return Extraction(items: [.video(RemoteFile(urls: r.urls, headers: headers))],
+                              note: r.hd ? "HD original" : "HD wasn't offered, saved best available")
+        } catch { phoneError = error }
+
+        do { return try await viaHelper(link, headers) } catch {
+            throw phoneError.map { AppError("\($0.localizedDescription) · helper: \(error.localizedDescription)") } ?? error
+        }
+    }
+
+    private static func viaHelper(_ link: URL, _ headers: [String: String]) async throws -> Extraction {
         var c = URLComponents(url: helper, resolvingAgainstBaseURL: false)!
         c.queryItems = [URLQueryItem(name: "url", value: link.absoluteString)]
         let o = try await Net.json(Net.request(c.url!))
         guard o["ok"] as? Bool == true else {
             throw AppError((o["error"] as? String) ?? "The TikTok helper couldn't get this post")
         }
-        let headers = ["User-Agent": Net.desktopUA, "Referer": "https://www.tiktok.com/"]
 
         if (o["type"] as? String) == "photo" {
             let images = (o["images"] as? [[String]]) ?? []
