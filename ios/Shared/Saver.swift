@@ -9,7 +9,7 @@ enum Saver {
     static func ensureAccess() async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
-            throw AppError("SaveHD isn't allowed to add to Photos. Turn it on in Settings → SaveHD → Photos.")
+            throw AppError("SaveMax isn't allowed to add to Photos. Turn it on in Settings → SaveMax → Photos.")
         }
     }
 

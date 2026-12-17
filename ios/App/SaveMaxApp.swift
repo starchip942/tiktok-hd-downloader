@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 
 @main
-struct SaveHDApp: App {
+struct SaveMaxApp: App {
     @StateObject private var model = AppModel()
     @Environment(\.scenePhase) private var phase
 
@@ -26,7 +26,7 @@ struct ContentView: View {
             List {
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Copy a TikTok, YouTube, X or Instagram link, then open SaveHD. It saves the full-quality video to Photos by itself.")
+                        Text("Copy a TikTok, YouTube, X or Instagram link, then open SaveMax, or tap Share → SaveMax in the app. It saves the full-quality video to Photos by itself.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         PasteButton(payloadType: String.self) { strings in
@@ -52,7 +52,7 @@ struct ContentView: View {
                     }
                 }
             }
-            .navigationTitle("SaveHD")
+            .navigationTitle("SaveMax")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
@@ -102,11 +102,11 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Button("Open SaveHD in Settings") {
+                    Button("Open SaveMax in Settings") {
                         if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
                     }
                 } footer: {
-                    Text("So it never asks before pasting: Settings → SaveHD → Paste from Other Apps → Allow.")
+                    Text("So it never asks before pasting: Settings → SaveMax → Paste from Other Apps → Allow.")
                 }
 
                 Section {
@@ -126,7 +126,7 @@ struct SettingsView: View {
             .toolbar { Button("Done") { dismiss() } }
             .task { signedIn = await InstagramLogin.isSignedIn() }
             .sheet(isPresented: $showLogin, onDismiss: {
-                Task { signedIn = await InstagramLogin.isSignedIn() }
+                Task { await InstagramLogin.saveFromWebView(); signedIn = await InstagramLogin.isSignedIn() }
             }) {
                 NavigationStack {
                     WebView(url: URL(string: "https://www.instagram.com/accounts/login/")!)

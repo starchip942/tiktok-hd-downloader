@@ -165,21 +165,46 @@ final class DASH: NSObject, XMLParserDelegate {
     }
 }
 
-/// Your Instagram sign-in lives in the app's web view (you type it on Instagram's own page).
+/// You sign in on Instagram's own page inside the app. The session cookies are then kept in the
+/// keychain, shared with the Share button (which can't see the app's web view).
 enum InstagramLogin {
-    @MainActor static func cookies() async -> [String: String] {
+    static let service = "instagram-cookies"
+    static let group = "C295W4CBW6.com.metesahin.savemax.shared"
+
+    static func cookies() async -> [String: String] {
+        let q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service,
+                                  kSecAttrAccessGroup: group, kSecReturnData: true]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data,
+              let dict = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return dict
+    }
+
+    static func isSignedIn() async -> Bool { await cookies()["sessionid"] != nil }
+
+    private static func store(_ dict: [String: String]) {
+        let base: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccessGroup: group]
+        SecItemDelete(base as CFDictionary)
+        guard !dict.isEmpty, let data = try? JSONEncoder().encode(dict) else { return }
+        var add = base
+        add[kSecValueData] = data
+        add[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    /// After signing in: copy Instagram's cookies from the web view into the keychain.
+    @MainActor static func saveFromWebView() async {
         let all = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
         var out: [String: String] = [:]
         for c in all where c.domain.contains("instagram.com") { out[c.name] = c.value }
-        return out
+        if out["sessionid"] != nil { store(out) }
     }
 
-    @MainActor static func isSignedIn() async -> Bool { await cookies()["sessionid"] != nil }
-
     @MainActor static func signOut() async {
-        let store = WKWebsiteDataStore.default()
+        store([:])
+        let s = WKWebsiteDataStore.default()
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        let records = await store.dataRecords(ofTypes: types)
-        await store.removeData(ofTypes: types, for: records.filter { $0.displayName.contains("instagram") })
+        let records = await s.dataRecords(ofTypes: types)
+        await s.removeData(ofTypes: types, for: records.filter { $0.displayName.contains("instagram") })
     }
 }

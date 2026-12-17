@@ -7,7 +7,7 @@ enum Twitter {
             throw AppError("Paste a link to a post (it has /status/ in it)")
         }
         let o = try await Net.json(Net.request(URL(string: "https://api.fxtwitter.com/i/status/\(id)")!,
-                                               headers: ["User-Agent": "SaveHD/1.0"]))
+                                               headers: ["User-Agent": "SaveMax/1.0"]))
         guard let tweet = o["tweet"] as? [String: Any] else {
             throw AppError((o["message"] as? String) ?? "Couldn't read that post")
         }

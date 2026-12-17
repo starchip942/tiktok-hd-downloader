@@ -1,8 +1,11 @@
-name: SaveHD iOS app
+name: SaveMax iOS app
 
 # Pushes that touch ios/ run a quick unsigned build to catch mistakes.
-# To send a build to TestFlight: Actions tab → "SaveHD iOS app" → Run workflow.
-# Needs one repository secret: ASC_KEY_P8, the full text of the App Store Connect API key (.p8 file).
+# To make the installable IPA: Actions tab → "SaveMax iOS app" → Run workflow.
+# It lands in the "savemax" release; install it from https://starchip942.github.io/tiktok-hd-downloader/app/
+# Needs two repository secrets:
+#   ASC_KEY_P8    the full text of the App Store Connect API key (.p8 file)
+#   DEVICE_UDIDS  one device per line: a name, then its UDID
 on:
   push:
     branches: [main]
@@ -28,22 +31,27 @@ jobs:
       - name: Build (unsigned)
         run: |
           set -o pipefail
-          xcodebuild -project SaveHD.xcodeproj -scheme SaveHD -configuration Release \
-            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*SaveHD|BUILD (SUCCEEDED|FAILED)" || true
+          xcodebuild -project SaveMax.xcodeproj -scheme SaveMax -configuration Release \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*SaveMax|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" build.log
 
-  testflight:
+  ipa:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Check the API key secret
+      - name: Check the secrets
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          DEVICE_UDIDS: ${{ secrets.DEVICE_UDIDS }}
         run: |
           if ! printf '%s' "$ASC_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
             echo "::error::Add the ASC_KEY_P8 secret (Settings → Secrets and variables → Actions) with the full .p8 text."
+            exit 1
+          fi
+          if [ -z "$DEVICE_UDIDS" ]; then
+            echo "::error::Add the DEVICE_UDIDS secret: one line per device, a name then the UDID."
             exit 1
           fi
       - name: Generate Xcode project
@@ -53,13 +61,25 @@ jobs:
           ruby-version: "3.3"
           bundler-cache: true
           working-directory: ios
-      - name: Build and upload
+      - name: Build the IPA
         env:
           ASC_KEY_ID: CQ3R5ZPBYV
           ASC_ISSUER_ID: 5dff282a-8669-4a3f-b266-3dc802c2cb09
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          DEVICE_UDIDS: ${{ secrets.DEVICE_UDIDS }}
           APPLE_TEAM_ID: C295W4CBW6
-          APP_IDENTIFIER: com.metesahin.savehd
+          APP_IDENTIFIER: com.metesahin.savemax
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: "180"
-        run: bundle exec fastlane ios beta
+        run: bundle exec fastlane ios adhoc
+      - name: Put the IPA in the "savemax" release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view savemax >/dev/null 2>&1 || \
+            gh release create savemax --title "SaveMax" --notes "Install on your iPhone/iPad: https://starchip942.github.io/tiktok-hd-downloader/app/"
+          gh release upload savemax build/ipa/SaveMax.ipa --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaveMax-ipa
+          path: ios/build/ipa/SaveMax.ipa

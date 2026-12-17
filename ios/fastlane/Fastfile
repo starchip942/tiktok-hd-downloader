@@ -1,70 +1,71 @@
-# Builds a signed SaveHD and uploads it to TestFlight, with no Mac. Runs in GitHub Actions
-# (.github/workflows/ios.yml) and signs in with the same App Store Connect API key as Pocket Narrator.
+# Builds a signed SaveMax IPA (Ad Hoc: installs straight from a link, no App Store or TestFlight).
+# Runs in GitHub Actions (.github/workflows/ios.yml) with the same App Store Connect API key as
+# Pocket Narrator. Only the devices listed in the DEVICE_UDIDS secret can install it.
 #
 # fastlane match keeps the signing certificate, encrypted, on this repo's "certificates" branch.
-# The encryption password is worked out from the API key, so the key is the only secret.
+# The encryption password is worked out from the API key, so the key stays the only real secret.
 require "base64"
 require "digest"
 
 default_platform(:ios)
 
 APP_ID = CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier)
-PROJECT = "SaveHD.xcodeproj"
-
-def api_key
-  app_store_connect_api_key(
-    key_id: ENV["ASC_KEY_ID"],
-    issuer_id: ENV["ASC_ISSUER_ID"],
-    key_content: ENV["ASC_KEY_P8"],
-    is_key_content_base64: false,
-    in_house: false
-  )
-end
+EXT_ID = "#{APP_ID}.share"
+PROJECT = "SaveMax.xcodeproj"
 
 platform :ios do
-  desc "Build and upload to TestFlight"
-  lane :beta do
-    key = api_key
+  desc "Build the Ad Hoc IPA"
+  lane :adhoc do
+    key = app_store_connect_api_key(
+      key_id: ENV["ASC_KEY_ID"], issuer_id: ENV["ASC_ISSUER_ID"], key_content: ENV["ASC_KEY_P8"],
+      is_key_content_base64: false, in_house: false
+    )
     Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.create(
       key_id: ENV["ASC_KEY_ID"], issuer_id: ENV["ASC_ISSUER_ID"], key: ENV["ASC_KEY_P8"]
     )
 
-    # First run: register the bundle ID, then stop until the app exists in App Store Connect.
-    unless Spaceship::ConnectAPI::BundleId.find(APP_ID)
-      Spaceship::ConnectAPI::BundleId.create(name: "SaveHD", platform: "IOS", identifier: APP_ID)
-      UI.message("Registered the bundle ID #{APP_ID}")
-    end
-    unless Spaceship::ConnectAPI::App.find(APP_ID)
-      UI.user_error!("Almost there: make the app in App Store Connect first (Apps → + → New App, " \
-                     "Bundle ID #{APP_ID}, any SKU), then run this again.")
+    { APP_ID => "SaveMax", EXT_ID => "SaveMax Share" }.each do |id, name|
+      next if Spaceship::ConnectAPI::BundleId.find(id)
+      Spaceship::ConnectAPI::BundleId.create(name: name, platform: "IOS", identifier: id)
+      UI.message("Registered #{id}")
     end
 
+    # One device per line: a name, then the UDID. "Mete iPhone 00008030-001A2B3C4D5E6F7G"
+    devices = {}
+    ENV.fetch("DEVICE_UDIDS", "").each_line do |line|
+      parts = line.strip.split(/\s+/)
+      next if parts.empty?
+      udid = parts.pop
+      name = parts.join(" ")
+      devices[name.empty? ? "Device #{devices.size + 1}" : name] = udid
+    end
+    UI.user_error!("Add your iPhone/iPad UDIDs to the DEVICE_UDIDS secret first") if devices.empty?
+    register_devices(devices: devices, api_key: key, platform: "ios")
+
     setup_ci
-    ENV["MATCH_PASSWORD"] ||= Digest::SHA256.hexdigest("savehd-match:" + ENV.fetch("ASC_KEY_P8"))
+    ENV["MATCH_PASSWORD"] ||= Digest::SHA256.hexdigest("savemax-match:" + ENV.fetch("ASC_KEY_P8"))
     match(
-      type: "appstore",
-      app_identifier: [APP_ID],
+      type: "adhoc",
+      app_identifier: [APP_ID, EXT_ID],
       team_id: ENV["APPLE_TEAM_ID"],
       api_key: key,
       storage_mode: "git",
       git_url: "https://github.com/#{ENV.fetch('GITHUB_REPOSITORY')}.git",
       git_branch: "certificates",
       git_basic_authorization: Base64.strict_encode64("x-access-token:#{ENV.fetch('GITHUB_TOKEN')}"),
-      readonly: false
+      readonly: false,
+      force_for_new_devices: true
     )
 
-    update_code_signing_settings(
-      path: PROJECT,
-      targets: ["SaveHD"],
-      use_automatic_signing: false,
-      team_id: ENV["APPLE_TEAM_ID"],
-      code_sign_identity: "Apple Distribution",
-      profile_name: ENV["sigh_#{APP_ID}_appstore_profile-name"]
-    )
+    { "SaveMax" => APP_ID, "SaveMaxShare" => EXT_ID }.each do |target, id|
+      update_code_signing_settings(
+        path: PROJECT, targets: [target], use_automatic_signing: false, team_id: ENV["APPLE_TEAM_ID"],
+        code_sign_identity: "Apple Distribution", profile_name: ENV["sigh_#{id}_adhoc_profile-name"]
+      )
+    end
 
     increment_build_number(build_number: ENV["GITHUB_RUN_NUMBER"] || Time.now.to_i.to_s, xcodeproj: PROJECT)
-
-    build_app(project: PROJECT, scheme: "SaveHD", export_method: "app-store", output_directory: "build/ipa")
-    upload_to_testflight(api_key: key, skip_waiting_for_build_processing: true)
+    build_app(project: PROJECT, scheme: "SaveMax", export_method: "ad-hoc",
+              output_directory: "build/ipa", output_name: "SaveMax.ipa")
   end
 end

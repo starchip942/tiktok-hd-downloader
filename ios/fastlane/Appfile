@@ -1,1 +1,1 @@
-app_identifier(ENV["APP_IDENTIFIER"] || "com.metesahin.savehd")
+app_identifier(ENV["APP_IDENTIFIER"] || "com.metesahin.savemax")
