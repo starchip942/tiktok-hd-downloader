@@ -66,6 +66,15 @@ function cookiesFrom(response) {
   return list.map((c) => c.split(";")[0]).join("; ");
 }
 
+function mergeCookies(old, response) {
+  const jar = {};
+  for (const part of (old || "").split("; ").filter(Boolean)) { const k = part.split("=")[0]; jar[k] = part; }
+  for (const part of cookiesFrom(response).split("; ").filter(Boolean)) { const k = part.split("=")[0]; jar[k] = part; }
+  return Object.values(jar).join("; ");
+}
+
+// MusicallyDown (since Dec 2026): get a token from /verify, swap it plus the link for a ticket,
+// then post url + lang + ticket + token to /download. Older pages had random field names instead.
 async function musicaldown(videoUrl) {
   const debug = {};
   const base = { "User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9" };
@@ -73,28 +82,47 @@ async function musicaldown(videoUrl) {
   const page = await fetch(MUSICALDOWN + "/en", { headers: base });
   debug.formStatus = page.status;
   const pageHtml = await page.text();
-  const cookie = cookiesFrom(page);
+  let cookie = cookiesFrom(page);
   const fields = formFields(pageHtml);
   if (!fields || !fields.length) {
     debug.pageStart = pageHtml.slice(0, 300);
     return { ok: false, error: "MusicallyDown's form was not found (it may be blocking Cloudflare)", debug };
   }
 
-  // field names are randomized per visit; the visible text input takes the link
-  const body = new URLSearchParams();
-  for (const f of fields) body.append(f.name, (f.type || "text") === "text" ? videoUrl : f.value || "");
-
-  const result = await fetch(MUSICALDOWN + "/download", {
-    method: "POST",
-    body,
-    headers: {
-      ...base,
-      "Content-Type": "application/x-www-form-urlencoded",
-      Origin: MUSICALDOWN,
-      Referer: MUSICALDOWN + "/en",
-      ...(cookie ? { Cookie: cookie } : {}),
-    },
+  const headers = () => ({
+    ...base, "Content-Type": "application/x-www-form-urlencoded", Origin: MUSICALDOWN,
+    Referer: MUSICALDOWN + "/en", ...(cookie ? { Cookie: cookie } : {}),
   });
+  let body;
+  if (fields.some((f) => f.name === "ticket")) {
+    const verify = async (params) => {
+      const r = await fetch(MUSICALDOWN + "/verify", {
+        method: "POST", body: new URLSearchParams(params), headers: { ...headers(), "X-Requested-With": "XMLHttpRequest" },
+      });
+      cookie = mergeCookies(cookie, r);
+      let j = {};
+      try { j = await r.json(); } catch (e) {}
+      return { status: r.status, ...j };
+    };
+    const t = await verify({ action: "token", lang: "en" });
+    debug.tokenStatus = t.status;
+    if (!t.token) return { ok: false, error: "MusicallyDown gave no token", debug };
+    let s = await verify({ action: "submit", url: videoUrl, lang: "en", token: t.token });
+    let token = t.token;
+    if (!s.ticket && s.status === 403) {
+      const t2 = await verify({ action: "token", lang: "en", retry: "1" });
+      if (t2.token) { token = t2.token; s = await verify({ action: "submit", url: videoUrl, lang: "en", token }); }
+    }
+    debug.submitStatus = s.status;
+    if (!s.ticket) return { ok: false, error: "MusicallyDown refused the link" + (s.error ? ` (${s.error})` : ""), debug };
+    body = new URLSearchParams({ url: videoUrl, lang: "en", ticket: s.ticket, token });
+  } else {
+    // old page: field names are randomized per visit; the visible text input takes the link
+    body = new URLSearchParams();
+    for (const f of fields) body.append(f.name, (f.type || "text") === "text" ? videoUrl : f.value || "");
+  }
+
+  const result = await fetch(MUSICALDOWN + "/download", { method: "POST", body, headers: headers() });
   debug.downloadStatus = result.status;
   const resultHtml = await result.text();
   const links = buttons(resultHtml);
