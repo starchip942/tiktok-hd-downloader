@@ -1,2 +1,7 @@
 __pycache__/
 *.part
+
+# iOS app (generated)
+ios/*.xcodeproj
+ios/build/
+ios/build.log
